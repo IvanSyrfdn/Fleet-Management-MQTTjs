@@ -1,0 +1,22 @@
+{
+  "name": "fleet-mqtt-monitoring",
+  "version": "1.0.0",
+  "description": "Sistem Fleet Monitoring menggunakan MQTT 5.0 — Integrasi Sistem Minggu 10",
+  "scripts": {
+    "broker": "docker compose up -d",
+    "pub:gps": "node publishers/gps-tracker.js",
+    "pub:engine": "node publishers/engine-monitor.js",
+    "pub:driver": "node publishers/driver-behavior.js",
+    "sub:cmd": "node subscribers/fleet-command-center.js",
+    "sub:alert": "node subscribers/alert-system.js",
+    "dashboard": "npx serve dashboard -p 3000",
+    "start:all": "concurrently -n GPS,ENGINE,DRIVER,CMD,ALERT -c cyan,yellow,green,blue,red \"npm run pub:gps\" \"npm run pub:engine\" \"npm run pub:driver\" \"npm run sub:cmd\" \"npm run sub:alert\""
+  },
+  "dependencies": {
+    "mqtt": "^5.10.1"
+  },
+  "devDependencies": {
+    "concurrently": "^9.2.1",
+    "serve": "^14.2.6"
+  }
+}

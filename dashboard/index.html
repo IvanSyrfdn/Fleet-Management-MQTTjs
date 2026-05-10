@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fleet Monitor — Command Dashboard</title>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<style>
+  @import url('https://fonts.googleapis.com/css2?family=Space+Mono:wght@400;700&family=Rajdhani:wght@400;500;600;700&display=swap');
+
+  :root {
+    --bg:        #080c10;
+    --surface:   #0d1520;
+    --surface2:  #111e2e;
+    --border:    #1a2d42;
+    --accent:    #00d4ff;
+    --accent2:   #00ff88;
+    --warn:      #ffb300;
+    --danger:    #ff3b5c;
+    --text:      #c8dff0;
+    --muted:     #4a6580;
+    --grid-line: rgba(0,212,255,0.05);
+  }
+
+  *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--bg);
+    color: var(--text);
+    font-family: 'Rajdhani', sans-serif;
+    font-size: 15px;
+    min-height: 100vh;
+    overflow-x: hidden;
+  }
+
+  /* Radar grid background */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background-image:
+      linear-gradient(var(--grid-line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
+    background-size: 40px 40px;
+    pointer-events: none;
+    z-index: 0;
+  }
+
+  .layout { position: relative; z-index: 1; display: grid; grid-template-rows: 56px 1fr; min-height: 100vh; }
+
+  /* ── Header ── */
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 0 24px;
+    background: rgba(13,21,32,0.95);
+    border-bottom: 1px solid var(--border);
+    backdrop-filter: blur(12px);
+  }
+  .logo { font-family: 'Space Mono', monospace; font-size: 13px; color: var(--accent); letter-spacing: 3px; }
+  .logo span { color: var(--accent2); }
+  .conn-status { display: flex; align-items: center; gap: 8px; font-size: 12px; font-family: 'Space Mono', monospace; color: var(--muted); }
+  .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--muted); transition: all .3s; }
+  .dot.online { background: var(--accent2); box-shadow: 0 0 8px var(--accent2); animation: pulse 2s infinite; }
+  .dot.offline { background: var(--danger); }
+  @keyframes pulse { 0%,100% { opacity:1 } 50% { opacity:.4 } }
+  .clock { font-family: 'Space Mono', monospace; font-size: 12px; color: var(--accent); }
+
+  /* ── Main Grid ── */
+  main { display: grid; grid-template-columns: 280px 1fr 280px; gap: 0; overflow: hidden; height: calc(100vh - 56px); }
+
+  /* ── Panels ── */
+  .panel { background: var(--surface); border-right: 1px solid var(--border); overflow-y: auto; padding: 16px; display: flex; flex-direction: column; gap: 12px; }
+  .panel:last-child { border-right: none; border-left: 1px solid var(--border); }
+  .panel-title {
+    font-family: 'Space Mono', monospace; font-size: 10px; letter-spacing: 3px;
+    color: var(--accent); text-transform: uppercase; padding-bottom: 8px;
+    border-bottom: 1px solid var(--border);
+  }
+
+  /* ── Center area ── */
+  .center { display: flex; flex-direction: column; gap: 0; overflow: hidden; }
+
+  /* Vehicle cards */
+  .vehicle-card {
+    background: var(--surface2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 12px;
+    transition: border-color .3s;
+    cursor: default;
+  }
+  .vehicle-card.alert-warn  { border-color: var(--warn);   box-shadow: 0 0 12px rgba(255,179,0,.15); }
+  .vehicle-card.alert-crit  { border-color: var(--danger); box-shadow: 0 0 12px rgba(255,59,92,.2); animation: blink-border .8s infinite; }
+  @keyframes blink-border { 0%,100% { border-color: var(--danger) } 50% { border-color: var(--surface2) } }
+
+  .vc-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+  .vc-name   { font-weight: 700; font-size: 14px; color: white; }
+  .vc-id     { font-family: 'Space Mono', monospace; font-size: 10px; color: var(--accent); }
+  .vc-driver { font-size: 12px; color: var(--muted); margin-bottom: 10px; }
+
+  .vc-metrics { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; }
+  .metric {
+    background: rgba(0,0,0,.3);
+    border-radius: 4px;
+    padding: 6px 8px;
+  }
+  .metric-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 1px; }
+  .metric-value { font-family: 'Space Mono', monospace; font-size: 14px; color: var(--accent2); margin-top: 2px; }
+  .metric-value.warn   { color: var(--warn); }
+  .metric-value.danger { color: var(--danger); }
+
+  .status-badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    padding: 2px 8px; border-radius: 20px; font-size: 11px; font-weight: 700;
+    letter-spacing: 1px;
+  }
+  .status-badge.online  { background: rgba(0,255,136,.1); color: var(--accent2); border: 1px solid rgba(0,255,136,.3); }
+  .status-badge.offline { background: rgba(255,59,92,.1);  color: var(--danger);  border: 1px solid rgba(255,59,92,.3); }
+
+  /* Map area */
+  .map-area {
+    flex: 1;
+    background: var(--surface);
+    border-bottom: 1px solid var(--border);
+    position: relative;
+    overflow: hidden;
+  }
+  .map-label {
+    position: absolute; top: 12px; left: 12px;
+    font-family: 'Space Mono', monospace; font-size: 9px;
+    color: var(--muted); letter-spacing: 2px;
+  }
+  canvas#mapCanvas { width: 100%; height: 100%; }
+
+  /* Stats row */
+  .stats-row {
+    display: grid; grid-template-columns: repeat(4, 1fr);
+    border-bottom: 1px solid var(--border);
+  }
+  .stat-box {
+    padding: 14px 16px;
+    border-right: 1px solid var(--border);
+  }
+  .stat-box:last-child { border-right: none; }
+  .stat-label { font-size: 10px; color: var(--muted); letter-spacing: 2px; text-transform: uppercase; }
+  .stat-val   { font-family: 'Space Mono', monospace; font-size: 22px; color: var(--accent); margin-top: 2px; }
+
+  /* Log area */
+  .log-area { flex: 1; overflow-y: auto; font-family: 'Space Mono', monospace; font-size: 11px; padding: 10px; }
+  .log-entry { padding: 4px 6px; border-radius: 3px; margin-bottom: 3px; display: flex; gap: 8px; }
+  .log-entry.info     { color: var(--text); }
+  .log-entry.warning  { color: var(--warn);   background: rgba(255,179,0,.05); }
+  .log-entry.critical { color: var(--danger); background: rgba(255,59,92,.07); }
+  .log-time { color: var(--muted); flex-shrink: 0; }
+
+  /* Alert feed */
+  .alert-item {
+    padding: 8px 10px;
+    border-radius: 4px;
+    border-left: 3px solid;
+    font-size: 12px;
+    margin-bottom: 6px;
+    animation: slideIn .3s ease;
+  }
+  @keyframes slideIn { from { opacity:0; transform:translateX(10px) } to { opacity:1; transform:none } }
+  .alert-item.warning  { border-color: var(--warn);   background: rgba(255,179,0,.06); color: var(--warn); }
+  .alert-item.critical { border-color: var(--danger); background: rgba(255,59,92,.08); color: var(--danger); }
+  .alert-item .a-time  { font-family: 'Space Mono', monospace; font-size: 10px; opacity: .6; margin-top: 2px; }
+
+  /* Command panel */
+  .cmd-btn {
+    width: 100%; padding: 8px 12px;
+    background: rgba(0,212,255,.08); border: 1px solid rgba(0,212,255,.2);
+    color: var(--accent); font-family: 'Rajdhani', sans-serif; font-weight: 600;
+    font-size: 13px; letter-spacing: 1px; border-radius: 4px; cursor: pointer;
+    transition: all .2s; text-transform: uppercase;
+  }
+  .cmd-btn:hover { background: rgba(0,212,255,.18); border-color: var(--accent); }
+
+  .select-vehicle {
+    width: 100%; padding: 6px 10px;
+    background: var(--surface2); border: 1px solid var(--border);
+    color: var(--text); font-family: 'Rajdhani', sans-serif;
+    border-radius: 4px; font-size: 13px;
+  }
+
+  /* Feature badges */
+  .feat-tag {
+    display: inline-block; padding: 2px 7px; font-size: 10px;
+    border-radius: 3px; font-family: 'Space Mono', monospace;
+    background: rgba(0,212,255,.1); color: var(--accent);
+    border: 1px solid rgba(0,212,255,.2); margin: 2px;
+  }
+  .feat-tag.green { background: rgba(0,255,136,.1); color: var(--accent2); border-color: rgba(0,255,136,.2); }
+
+  ::-webkit-scrollbar { width: 4px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+</style>
+</head>
+<body>
+<div class="layout">
+
+<!-- ── Header ── -->
+<header>
+  <div class="logo">FLEET<span>MONITOR</span> // MQTT 5.0</div>
+  <div style="display:flex;gap:20px;align-items:center">
+    <div class="conn-status">
+      <div class="dot" id="connDot"></div>
+      <span id="connLabel">CONNECTING...</span>
+    </div>
+    <div class="clock" id="clock">--:--:--</div>
+  </div>
+</header>
+
+<!-- ── Main ── -->
+<main>
+
+  <!-- LEFT: Vehicle Status -->
+  <div class="panel" id="vehiclePanel">
+    <div class="panel-title">// Vehicle Status</div>
+    <!-- Cards injected by JS -->
+  </div>
+
+  <!-- CENTER -->
+  <div class="center">
+
+    <!-- Stats row -->
+    <div class="stats-row">
+      <div class="stat-box">
+        <div class="stat-label">Kendaraan Online</div>
+        <div class="stat-val" id="statOnline">0/3</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Pesan Diterima</div>
+        <div class="stat-val" id="statMsg">0</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Alert Aktif</div>
+        <div class="stat-val" id="statAlert" style="color:var(--warn)">0</div>
+      </div>
+      <div class="stat-box">
+        <div class="stat-label">Rata² Kecepatan</div>
+        <div class="stat-val" id="statSpeed">-- km/h</div>
+      </div>
+    </div>
+
+    <!-- Map -->
+    <div class="map-area">
+      <div class="map-label">// POSISI ARMADA — SURABAYA AREA</div>
+      <canvas id="mapCanvas"></canvas>
+    </div>
+
+    <!-- Log -->
+    <div class="log-area" id="logArea">
+      <div class="log-entry info"><span class="log-time">--:--:--</span><span>Menginisialisasi dashboard...</span></div>
+    </div>
+
+  </div>
+
+  <!-- RIGHT: Alerts + Commands -->
+  <div class="panel">
+    <div class="panel-title">// Active Alerts</div>
+    <div id="alertFeed" style="flex:1;overflow-y:auto"></div>
+
+    <div class="panel-title" style="margin-top:8px">// Send Command</div>
+    <select class="select-vehicle" id="targetVehicle">
+      <option value="ALL">Semua Kendaraan</option>
+      <option value="V001">V001 – Truk Surabaya-01</option>
+      <option value="V002">V002 – Van Ekspres-07</option>
+      <option value="V003">V003 – Pickup Logistik-3</option>
+    </select>
+    <button class="cmd-btn" onclick="sendCommand('CHECK_ENGINE')">🔧 Check Engine</button>
+    <button class="cmd-btn" onclick="sendCommand('SPEED_LIMIT_80')">⚡ Batas Kecepatan 80</button>
+    <button class="cmd-btn" onclick="sendCommand('SEND_LOCATION')">📍 Minta Lokasi</button>
+    <button class="cmd-btn" onclick="sendCommand('SEATBELT_REMINDER')">🔔 Ingatkan Sabuk</button>
+
+    <div class="panel-title" style="margin-top:8px">// MQTT 5.0 Features</div>
+    <div>
+      <span class="feat-tag">Pub/Sub</span>
+      <span class="feat-tag">QoS 0/1/2</span>
+      <span class="feat-tag">Wildcard +/#</span>
+      <span class="feat-tag green">Topic Alias</span>
+      <span class="feat-tag green">User Props</span>
+      <span class="feat-tag">Retain</span>
+      <span class="feat-tag">Expiry</span>
+      <span class="feat-tag">LWT</span>
+      <span class="feat-tag green">Req-Res</span>
+      <span class="feat-tag">Shared Sub</span>
+      <span class="feat-tag green">Flow Ctrl</span>
+    </div>
+  </div>
+
+</main>
+</div>
+
+<script>
+// ── Config ───────────────────────────────────────────────────
+const BROKER_WS = "ws://localhost:9001/mqtt";
+const VEHICLES  = [
+  { id:"V001", name:"Truk Surabaya-01",  driver:"Budi Santoso",  type:"truck"  },
+  { id:"V002", name:"Van Ekspres-07",    driver:"Siti Rahayu",   type:"van"    },
+  { id:"V003", name:"Pickup Logistik-3", driver:"Agus Wijaya",   type:"pickup" },
+];
+
+// ── State ────────────────────────────────────────────────────
+const state = {};
+VEHICLES.forEach(v => {
+  state[v.id] = {
+    ...v,
+    online:   false,
+    gps:      null,
+    engine:   null,
+    behavior: null,
+  };
+});
+
+let msgCount   = 0;
+let alertCount = 0;
+const MAX_LOG  = 80;
+const MAX_ALERT = 30;
+
+// ── Clock ────────────────────────────────────────────────────
+setInterval(() => {
+  document.getElementById("clock").textContent = new Date().toLocaleTimeString("id-ID");
+}, 500);
+
+// ── Vehicle Cards ─────────────────────────────────────────────
+function renderCards() {
+  const panel = document.getElementById("vehiclePanel");
+  panel.innerHTML = '<div class="panel-title">// Vehicle Status</div>';
+  VEHICLES.forEach(v => {
+    const s = state[v.id];
+    const gps = s.gps || {};
+    const eng = s.engine || {};
+    const beh = s.behavior || {};
+
+    const alertClass =
+      eng.overheating || beh.severity === "critical" ? "alert-crit" :
+      eng.lowFuel     || beh.severity === "warning"  ? "alert-warn"  : "";
+
+    const speedVal   = gps.speed    != null ? gps.speed + " km/h" : "---";
+    const tempVal    = eng.coolantTemp != null ? eng.coolantTemp + "°C" : "---";
+    const fuelVal    = eng.fuelLevel   != null ? eng.fuelLevel + "%" : "---";
+    const eventVal   = beh.event || "---";
+
+    const tempClass  = eng.coolantTemp > 105 ? "danger" : eng.coolantTemp > 95 ? "warn" : "";
+    const fuelClass  = eng.fuelLevel < 15 ? "danger" : eng.fuelLevel < 25 ? "warn" : "";
+    const speedClass = gps.speed > 90 ? "warn" : "";
+
+    panel.innerHTML += `
+      <div class="vehicle-card ${alertClass}" id="card-${v.id}">
+        <div class="vc-header">
+          <div>
+            <div class="vc-id">${v.id} · ${v.type}</div>
+            <div class="vc-name">${v.name}</div>
+          </div>
+          <div class="status-badge ${s.online ? 'online' : 'offline'}">
+            ${s.online ? '● ONLINE' : '● OFFLINE'}
+          </div>
+        </div>
+        <div class="vc-driver">👤 ${v.driver}</div>
+        <div class="vc-metrics">
+          <div class="metric">
+            <div class="metric-label">Kecepatan</div>
+            <div class="metric-value ${speedClass}">${speedVal}</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Suhu Mesin</div>
+            <div class="metric-value ${tempClass}">${tempVal}</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">BBM</div>
+            <div class="metric-value ${fuelClass}">${fuelVal}</div>
+          </div>
+          <div class="metric">
+            <div class="metric-label">Perilaku</div>
+            <div class="metric-value">${eventVal}</div>
+          </div>
+        </div>
+      </div>`;
+  });
+}
+
+// ── Stats update ─────────────────────────────────────────────
+function updateStats() {
+  const onlineCount = VEHICLES.filter(v => state[v.id].online).length;
+  document.getElementById("statOnline").textContent = `${onlineCount}/3`;
+  document.getElementById("statMsg").textContent    = msgCount;
+  document.getElementById("statAlert").textContent  = alertCount;
+
+  const speeds = VEHICLES.map(v => state[v.id].gps?.speed).filter(Boolean);
+  const avgSpd = speeds.length ? (speeds.reduce((a,b) => a+b, 0) / speeds.length).toFixed(0) : "--";
+  document.getElementById("statSpeed").textContent = avgSpd + " km/h";
+}
+
+// ── Log ──────────────────────────────────────────────────────
+function addLog(msg, level = "info") {
+  const el   = document.getElementById("logArea");
+  const time = new Date().toLocaleTimeString("id-ID");
+  const div  = document.createElement("div");
+  div.className = `log-entry ${level}`;
+  div.innerHTML = `<span class="log-time">${time}</span><span>${msg}</span>`;
+  el.prepend(div);
+  while (el.children.length > MAX_LOG) el.lastChild.remove();
+}
+
+// ── Alert feed ───────────────────────────────────────────────
+function addAlert(msg, level = "warning") {
+  alertCount++;
+  const feed = document.getElementById("alertFeed");
+  const time = new Date().toLocaleTimeString("id-ID");
+  const div  = document.createElement("div");
+  div.className = `alert-item ${level}`;
+  div.innerHTML = `<div>${msg}</div><div class="a-time">${time}</div>`;
+  feed.prepend(div);
+  while (feed.children.length > MAX_ALERT) feed.lastChild.remove();
+  updateStats();
+}
+
+// ── Mini Map ─────────────────────────────────────────────────
+// Mercator-ish projection untuk area Surabaya
+const MAP_BOUNDS = { minLat:-7.5, maxLat:-6.9, minLng:112.4, maxLng:113.0 };
+const VEHICLE_COLORS = { V001:"#00d4ff", V002:"#00ff88", V003:"#ffb300" };
+const vehicleTrails  = { V001:[], V002:[], V003:[] };
+
+function latLngToCanvas(lat, lng, w, h) {
+  const x = ((lng - MAP_BOUNDS.minLng) / (MAP_BOUNDS.maxLng - MAP_BOUNDS.minLng)) * w;
+  const y = ((MAP_BOUNDS.maxLat - lat) / (MAP_BOUNDS.maxLat - MAP_BOUNDS.minLat)) * h;
+  return { x, y };
+}
+
+function drawMap() {
+  const canvas = document.getElementById("mapCanvas");
+  const rect   = canvas.parentElement.getBoundingClientRect();
+  canvas.width  = rect.width;
+  canvas.height = rect.height;
+  const ctx = canvas.getContext("2d");
+  const w = canvas.width, h = canvas.height;
+
+  // Background
+  ctx.fillStyle = "#080c10";
+  ctx.fillRect(0, 0, w, h);
+
+  // Grid
+  ctx.strokeStyle = "rgba(0,212,255,0.04)";
+  ctx.lineWidth = 1;
+  for (let i = 0; i < w; i += 40) { ctx.beginPath(); ctx.moveTo(i,0); ctx.lineTo(i,h); ctx.stroke(); }
+  for (let j = 0; j < h; j += 40) { ctx.beginPath(); ctx.moveTo(0,j); ctx.lineTo(w,j); ctx.stroke(); }
+
+  // Trails & vehicles
+  VEHICLES.forEach(v => {
+    const trail = vehicleTrails[v.id];
+    const color = VEHICLE_COLORS[v.id];
+    const s     = state[v.id];
+
+    // Draw trail
+    if (trail.length > 1) {
+      ctx.beginPath();
+      ctx.strokeStyle = color + "44";
+      ctx.lineWidth = 1.5;
+      const p0 = latLngToCanvas(trail[0].lat, trail[0].lng, w, h);
+      ctx.moveTo(p0.x, p0.y);
+      trail.forEach(pt => {
+        const p = latLngToCanvas(pt.lat, pt.lng, w, h);
+        ctx.lineTo(p.x, p.y);
+      });
+      ctx.stroke();
+    }
+
+    // Draw vehicle dot
+    if (s.gps) {
+      const { x, y } = latLngToCanvas(s.gps.lat, s.gps.lng, w, h);
+
+      // Ping ring
+      ctx.beginPath();
+      ctx.arc(x, y, 14, 0, Math.PI * 2);
+      ctx.strokeStyle = color + "33";
+      ctx.lineWidth = 1;
+      ctx.stroke();
+
+      // Dot
+      ctx.beginPath();
+      ctx.arc(x, y, 5, 0, Math.PI * 2);
+      ctx.fillStyle = s.online ? color : "#444";
+      ctx.fill();
+
+      // Label
+      ctx.fillStyle = color;
+      ctx.font = "bold 11px 'Space Mono', monospace";
+      ctx.fillText(v.id, x + 9, y - 6);
+    }
+  });
+}
+
+setInterval(drawMap, 1000);
+
+// ── MQTT Connection ───────────────────────────────────────────
+const client = mqtt.connect(BROKER_WS, {
+  clientId:        "dashboard-" + Math.random().toString(16).substr(2,6),
+  protocolVersion: 5,
+  properties: {
+    receiveMaximum:    20,    // Flow Control
+    topicAliasMaximum: 10,
+  },
+});
+
+client.on("connect", () => {
+  document.getElementById("connDot").className   = "dot online";
+  document.getElementById("connLabel").textContent = "BROKER ONLINE";
+  addLog("✅ Terhubung ke MQTT broker via WebSocket", "info");
+
+  // Subscribe wildcard semua data fleet
+  client.subscribe("fleet/#", { qos: 1 });
+  addLog("📡 Subscribe: fleet/# (wildcard multi-level)", "info");
+});
+
+client.on("message", (topic, payload, packet) => {
+  msgCount++;
+  let data;
+  try { data = JSON.parse(payload.toString()); } catch { return; }
+
+  const parts     = topic.split("/");
+  const userProps = packet.properties?.userProperties || {};
+
+  // GPS
+  if (parts[2] === "gps" && parts[1]) {
+    const vid = parts[1];
+    state[vid].gps = data;
+    // Update trail
+    if (data.lat && data.lng) {
+      vehicleTrails[vid].push({ lat: data.lat, lng: data.lng });
+      if (vehicleTrails[vid].length > 40) vehicleTrails[vid].shift();
+    }
+    addLog(`📍 [${vid}] GPS: ${data.lat}, ${data.lng} | ${data.speed} km/h`);
+  }
+
+  // Engine
+  else if (parts[2] === "engine" && parts[1]) {
+    const vid = parts[1];
+    state[vid].engine = data;
+    if (data.overheating) addLog(`🔥 [${vid}] OVERHEAT: ${data.coolantTemp}°C`, "critical");
+    if (data.lowFuel)     addLog(`⛽ [${vid}] BBM Rendah: ${data.fuelLevel}%`, "warning");
+  }
+
+  // Behavior
+  else if (parts[2] === "behavior" && parts[1]) {
+    const vid = parts[1];
+    state[vid].behavior = data;
+    if (data.event !== "normal") {
+      addLog(`🚗 [${vid}] ${data.event.toUpperCase()} (severity: ${data.severity})`, data.severity === "critical" ? "critical" : "warning");
+    }
+  }
+
+  // Status / LWT
+  else if (parts[1] === "status" && parts[2]) {
+    const vid = parts[2];
+    if (state[vid]) {
+      state[vid].online = data.status === "online";
+      const icon = data.status === "online" ? "🟢" : "🔴";
+      addLog(`${icon} [${vid}] Status: ${data.status}`, data.status === "online" ? "info" : "warning");
+    }
+  }
+
+  // Alerts
+  else if (parts[1] === "alerts") {
+    const lvl = parts[2];
+    addAlert(data.message || JSON.stringify(data), lvl === "critical" ? "critical" : "warning");
+    addLog(`🚨 ALERT [${lvl}]: ${data.message}`, lvl === "critical" ? "critical" : "warning");
+  }
+
+  renderCards();
+  updateStats();
+});
+
+client.on("error",   () => {
+  document.getElementById("connDot").className    = "dot offline";
+  document.getElementById("connLabel").textContent = "BROKER OFFLINE";
+  addLog("❌ Koneksi ke broker gagal", "critical");
+});
+client.on("offline", () => {
+  document.getElementById("connDot").className    = "dot offline";
+  document.getElementById("connLabel").textContent = "RECONNECTING...";
+});
+
+// ── Send Command ──────────────────────────────────────────────
+function sendCommand(action) {
+  const target  = document.getElementById("targetVehicle").value;
+  const corrId  = "dash-" + Date.now();
+  const payload = JSON.stringify({ action, issuedBy:"dashboard", timestamp: new Date().toISOString() });
+  const opts    = {
+    qos: 2,
+    properties: {
+      messageExpiryInterval: 15,
+      responseTopic:   "fleet/response/dashboard/ack",
+      correlationData: new TextEncoder().encode(corrId),
+      userProperties: { "issued-by":"dashboard", "priority":"high" },
+    },
+  };
+
+  if (target === "ALL") {
+    VEHICLES.forEach(v => client.publish(`fleet/command/${v.id}`, payload, opts));
+    addLog(`📤 Command [${action}] → ALL vehicles`, "info");
+  } else {
+    client.publish(`fleet/command/${target}`, payload, opts);
+    addLog(`📤 Command [${action}] → ${target}`, "info");
+  }
+}
+
+// ── Subscribe response ACK ────────────────────────────────────
+client.on("connect", () => {
+  client.subscribe("fleet/response/dashboard/ack", { qos: 1 });
+});
+
+// Initial render
+renderCards();
+updateStats();
+</script>
+</body>
+</html>

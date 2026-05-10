@@ -1,0 +1,27 @@
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    container_name: fleet-mqtt-broker
+    ports:
+      - "1883:1883"
+      - "9001:9001"
+    command: >
+      sh -c "
+        echo 'listener 1883' > /mosquitto/config/mosquitto.conf &&
+        echo 'allow_anonymous true' >> /mosquitto/config/mosquitto.conf &&
+        echo 'listener 9001' >> /mosquitto/config/mosquitto.conf &&
+        echo 'protocol websockets' >> /mosquitto/config/mosquitto.conf &&
+        echo 'allow_anonymous true' >> /mosquitto/config/mosquitto.conf &&
+        echo 'persistence true' >> /mosquitto/config/mosquitto.conf &&
+        echo 'persistence_location /mosquitto/data/' >> /mosquitto/config/mosquitto.conf &&
+        echo 'log_dest stdout' >> /mosquitto/config/mosquitto.conf &&
+        /usr/sbin/mosquitto -c /mosquitto/config/mosquitto.conf
+      "
+    volumes:
+      - mosquitto-data:/mosquitto/data
+      - mosquitto-log:/mosquitto/log
+    restart: unless-stopped
+
+volumes:
+  mosquitto-data:
+  mosquitto-log:
