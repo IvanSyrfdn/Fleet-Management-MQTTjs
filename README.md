@@ -1,3 +1,10 @@
+| Nama                        | NRP        |
+| --------------------------- | ---------- |
+| Ivan Syarifuddin            | 5027241045 |
+| Ananda Fitri WIbowo         | 5027241057 |
+
+
+
 # 🚛 Fleet Monitoring System — MQTT 5.0
 > Integrasi Sistem — Minggu 10  
 > Stack: Node.js + MQTT.js + Mosquitto (Docker)
@@ -167,10 +174,3 @@ npm run dashboard
 
 ---
 
-## 🔍 Tips Demo Minggu 11
-
-1. **Tunjukkan LWT**: Matikan salah satu publisher → subscriber & dashboard menampilkan status offline
-2. **Tunjukkan Retain**: Matikan subscriber → hidupkan lagi → langsung dapat data engine terakhir
-3. **Tunjukkan Shared Sub**: Kedua subscriber masing-masing menerima sebagian pesan engine (round-robin)
-4. **Tunjukkan Request-Response**: Klik tombol command di dashboard → amati ACK dari kendaraan
-5. **Tunjukkan Flow Control**: Uncomment log di subscriber untuk melihat buffering
